@@ -25,11 +25,11 @@
     "./gui-experimental": "./plugin/gui/plugin.toml"
   },
   "scripts": {
-    "build": "node build.mjs",
-    "test": "npm run build && node --test test/*.test.mjs",
-    "test:host": "npm run build && node test/integration.mjs && node test/projects.integration.mjs",
+    "bundle": "node build.mjs",
+    "test": "npm run bundle && node --test test/*.test.mjs",
+    "test:host": "npm run bundle && node test/integration.mjs && node test/projects.integration.mjs",
     "test:desktop": "node test/rune/projects.mjs --trust",
-    "package:windows": "npm run build && node scripts/package-windows.mjs",
+    "package:windows": "npm run bundle && node scripts/package-windows.mjs",
     "check:types": "node scripts/check-types.mjs"
   },
   "devDependencies": {

@@ -9,7 +9,7 @@ This repository contains a Windows desktop plugin for OpenCode. Keep user projec
 - `src/service.mjs` coordinates local references and shared configuration. Keep the plugin ID stable.
 - `src/project-config.mjs` edits project JSONC after explicit confirmation. Preserve comments, unrelated keys, Git sources, permissions and edits made by other processes.
 - `src/move.mjs` moves an eligible idle session only on request. Preserve all other sessions and report saved project changes separately from move failures.
-- `plugin/` is the generated GitHub installation target. Edit source files and run the build to regenerate the bundle. Keep the parser license with the bundle.
+- `plugin/` is the generated GitHub installation target. Edit source files and run `npm run bundle` to regenerate it. Keep the parser license with the bundle. Avoid Git dependency preparation hooks, including a script named `build`. The packaged OpenCode CLI cannot run a nested npm installation.
 
 ## Checks
 
