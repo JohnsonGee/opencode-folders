@@ -72,6 +72,7 @@ for (const kind of [
   'segmented',
   'pill',
   'listbox',
+  'virtualList',
   'option',
 ]) {
   ui[kind] = (...args) => {
@@ -498,6 +499,56 @@ function selectedHome(h, dir, names, primary = true) {
     ...names.slice(1),
   ])
   return { manage: () => h.invoke(action.props.onPress, {}) }
+}
+
+for (const contract of ['1.21', '1.22']) {
+  test('Rune ' + contract + ' 首页仅在超过五行时显示滚动条，滚轮、拖动和项目切换保持同步', async () => {
+    const folders = Array.from({ length: 7 }, (_, i) => row('ref' + i, 'D:\\src\\folder-' + i))
+    const five = { ...second(), folders: [...second().folders, ...folders.slice(0, 4)] }
+    const eight = { ...sample(), folders: [source, ...folders] }
+    const h = await fixture({ contract, projects: [five, eight] })
+    const view = () => {
+      const nodes = h.nodes('home', root)
+      const rail = nodes.find((n) => n.props.key === 'ocf-home-rail').props
+      const thumb = nodes.find((n) => n.props.key === 'ocf-home-thumb').props
+      const list = nodes.find((n) => n.kind === 'virtualList').props
+      assert.deepEqual(
+        nodes.filter((n) => n.props.onPress).map((n) => n.props.text),
+        ['管理'],
+      )
+      return { rail, thumb, list }
+    }
+    const { rail, thumb, list } = view()
+    assert.equal(list.count, 8)
+    assert.equal(rail.h, 5 * list.estimatedRowHeight)
+    assert.equal(thumb.h, (rail.h * 5) / 8)
+    assert.equal(thumb.pin.top, 0)
+    assert.ok(flatten(list.renderRow(7)).some((n) => n.literal === 'folder-6'))
+    rail.onHover({ entered: true })
+    assert.notEqual(view().thumb.fill, thumb.fill)
+    rail.onHover({ entered: false })
+    assert.equal(view().thumb.fill, thumb.fill)
+    list.onScroll({ y: 1.5 * list.estimatedRowHeight })
+    const travel = rail.h - thumb.h
+    assert.equal(view().thumb.pin.top, travel / 2)
+    const drag = (phase, y) => view().rail.onDrag({ phase, y })
+    drag('down', travel / 2 + 6)
+    assert.equal(view().thumb.pin.top, travel / 2)
+    drag('move', rail.h + 10)
+    assert.equal(view().list.scrollToIndex, 7)
+    assert.equal(view().thumb.pin.top, travel)
+    drag('move', -10)
+    assert.equal(view().list.scrollToIndex, 0)
+    drag('up', -10)
+    assert.equal(view().thumb.pin.top, 0)
+    assert.equal(view().thumb.fill, thumb.fill)
+    list.onScroll({ y: list.estimatedRowHeight })
+    assert.equal(view().list.scrollToIndex, undefined)
+    assert.equal(view().thumb.pin.top, travel / 3)
+    selectedHome(h, other, ['tools', 'folder-0', 'folder-1', 'folder-2', 'folder-3'])
+    assert.equal(view().thumb.pin.top, 0)
+    assert.equal(h.writes().length, 0)
+  })
 }
 
 test('原生项目尚未分组时只预览目录名，管理预填完整路径和原生名称，取消后不写入', async () => {

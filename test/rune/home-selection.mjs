@@ -4,6 +4,7 @@ import { run } from './host.mjs'
 import assert from 'node:assert/strict'
 import path from 'node:path'
 import { existsSync } from 'node:fs'
+import { mkdir } from 'node:fs/promises'
 import { setTimeout as delay } from 'node:timers/promises'
 
 const has = (option) => process.argv.includes(option)
@@ -14,7 +15,7 @@ assert(
 )
 
 await run(
-  async ({ project, folders, api, rpc, shot, waitFor, restart }) => {
+  async ({ project, folders, api, rpc, shot, waitFor, restart, p }) => {
     const [a, b, extra] = [project, ...folders]
     const tree = async () => (await rpc('ui.snapshot')).nodes
     const wait = async (check, description, timeout = 5000) => {
@@ -79,6 +80,7 @@ await run(
         title + ' for ' + path.basename(dir) + ' with primary folder ' + names[0],
       )
       const card = panel(nodes)
+      assert(!card.some((n) => n.id === 'ocf-home-rail'), 'Up to five rows need no scrollbar')
       // Check the labelled actions and the input targets independently. Empty labels on
       // an icon or a focusable row must not hide an extra control from the regression.
       const actions = card.filter((n) => n.role === 'button')
@@ -138,15 +140,16 @@ await run(
         'saved editor to close',
       )
     }
-    const append = async (dir) => {
+    const append = async (dir, ...others) => {
+      const index = (await tree()).filter((n) => /^ocf-ref-\d+$/.test(n.id)).length
       await click(button(t('粘贴路径', 'Paste paths')), 'Paste paths')
       await waitFor(
         () => rpc('ui.state'),
         (s) => s.focused.editor,
       )
-      await rpc('ui.type', { text: dir })
+      await rpc('ui.type', { text: [dir, ...others].join('\n') })
       await click(button(t('加入列表', 'Add to list')), 'Add to list')
-      await wait((ns) => ns.some(row(1, dir)), 'additional folder')
+      await wait((ns) => ns.some(row(index, dir)), 'additional folder')
     }
     const refs = async (dir, expected) => {
       await waitFor(
@@ -282,6 +285,72 @@ await run(
       console.log(
         'PASS native project A still resolves the same local project after restart and a primary-folder change',
       )
+
+      // Use Manage to cross the five-row boundary on the other native project.
+      const added = ['api', 'docs', 'mobile', 'portal', 'components', 'tests', 'utilities'].map((s) => p(s))
+      for (const dir of added) await mkdir(dir)
+      const five = [b, ...added.slice(0, 4)]
+      await selectProject(b)
+      await openSettings(b, [b], 'folder-list-editor')
+      await append(...added.slice(0, 4))
+      await save()
+      await homeCard(b, five)
+      await shot('five-folders')
+      await openSettings(b, five, 'five-folders-editor')
+      await append(...added.slice(4))
+      await save()
+      const visible = async (names, screenshot) => {
+        const labels = (ns) =>
+          panel(ns)
+            .filter((n) => n.role === 'text')
+            .map((n) => n.label)
+        const ns = await wait((ns) => names.every((name) => labels(ns).includes(name)), screenshot)
+        const list = panel(ns)
+        assert(list.some((n) => n.id === 'ocf-home-thumb'))
+        assert(list.some((n) => n.label === t('源文件夹（8）', 'Source folders (8)')))
+        assert.deepEqual(
+          list.filter((n) => n.role === 'button').map((n) => n.label),
+          [manageLabel],
+        )
+        const header = (await rpc('ui.state')).elements.find((n) => n.id === 'ocf-home-manage')
+        await shot(screenshot)
+        return { right: header.x + header.width, bottom: header.y + header.height }
+      }
+      const first = five.map((dir) => path.basename(dir))
+      const last = added.slice(-5).map((dir) => path.basename(dir))
+      const header = await visible(first, 'eight-folders')
+      const mouse = async (action, x, y, params = {}) => {
+        await rpc('ui.mouse', { action, x, y, ...params })
+        await delay(90)
+      }
+      // Align with the right edge of Manage, grab the thumb and drag it to the end.
+      const x = header.right - 7
+      const y = header.bottom + 56
+      await mouse('move', x, y)
+      await shot('scrollbar-hover')
+      await mouse('down', x, y, { button: 'left' })
+      await mouse('move', x, y + 26)
+      await mouse('move', x, y + 70)
+      await mouse('up', x, y + 70, { button: 'left' })
+      assert.deepEqual(await visible(last, 'drag-end'), header)
+      await mouse('move', x - 180, y)
+      for (let i = 0; i < 3; i++) await mouse('scroll', x - 180, y, { direction: 'up' })
+      assert.deepEqual(await visible(first, 'wheel-top'), header)
+      for (let i = 0; i < 3; i++) await mouse('scroll', x - 180, y, { direction: 'down' })
+      assert.deepEqual(await visible(last, 'wheel-end'), header)
+      await mouse('move', x, y + 70)
+      for (let i = 0; i < 3; i++) await mouse('scroll', x, y + 70, { direction: 'up' })
+      assert.deepEqual(await visible(first, 'rail-wheel-top'), header)
+      await mouse('down', x, y, { button: 'left' })
+      await mouse('move', x, y + 70)
+      await mouse('up', x, y + 70, { button: 'left' })
+      assert.deepEqual(await visible(last, 'drag-again'), header)
+      await selectProject(a)
+      await homeCard(a, [extra, a])
+      await selectProject(b)
+      await visible(first, 'scroll-reset')
+      await refs(b, added)
+      console.log('PASS five and eight folders, drag, wheel, fixed header and project switching')
     } catch (error) {
       await shot('failure').catch(() => {})
       throw error

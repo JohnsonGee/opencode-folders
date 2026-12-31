@@ -775,6 +775,125 @@ export = plugin.defineWindow((ctx) => {
       disabled: acting() || (!ready && !problem),
     })
 
+  const rowHeight = 32
+  const homeRows = 5
+  type FolderScroll = {
+    revision: string
+    first: number
+    hover: boolean
+    wheel: number
+    drag?: { grab: number; top: number }
+    target?: number
+  }
+  let folderScroll: FolderScroll | undefined
+  function homeFolders(count: number, renderRow: (i: number) => UiNode, revision = '') {
+    if (count <= homeRows) {
+      folderScroll = undefined
+      return ui.col(
+        { w: 'full', gap: 0 },
+        Array.from({ length: count }, (_, i) => renderRow(i)),
+      )
+    }
+    if (folderScroll?.revision !== revision) folderScroll = { revision, first: 0, hover: false, wheel: 0 }
+    const state = folderScroll
+    const height = homeRows * rowHeight
+    const thumb = Math.max(24, Math.round((height * homeRows) / count))
+    const travel = height - thumb
+    const last = count - homeRows
+    const top = state.drag?.top ?? (state.first / last) * travel
+    // scrollToIndex reveals the nearest edge. Request the last visible row
+    // when moving down and the first when moving up.
+    const scrollTo = (position: number) => {
+      const first = Math.max(0, Math.min(last, Math.round(position)))
+      if (first === state.first) return
+      state.target = first < state.first ? first : first + homeRows - 1
+      state.first = first
+    }
+    const drag: UiHandler = (e) => {
+      const y = e.y ?? 0
+      if (e.phase === 'down') {
+        const inside = y >= top && y <= top + thumb
+        state.drag = { grab: inside ? y - top : thumb / 2, top }
+        state.wheel = 0
+      }
+      if (!state.drag) return
+      const next = Math.max(0, Math.min(travel, y - state.drag.grab))
+      if (!e.cancelled && next !== state.drag.top) {
+        state.drag.top = next
+        scrollTo((next / travel) * last)
+      }
+      if (e.phase === 'up' || e.cancelled) state.drag = undefined
+      redraw()
+    }
+    // The list handles its own wheel input. Contract 1.22 also exposes wheel
+    // deltas over the rail via canvas. Retain sub-row trackpad motion there.
+    const rail = 'canvas' in ui && typeof ui.canvas === 'function' ? ui.canvas : ui.box
+    const wheel: UiHandler = (e) => {
+      if (!e.dy || state.drag) return
+      state.wheel -= e.dy
+      const rows = Math.round(state.wheel / rowHeight)
+      if (!rows) return
+      state.wheel -= rows * rowHeight
+      scrollTo(state.first + rows)
+      redraw()
+    }
+    return ui.row({ w: 'full', h: height, gap: 0 }, [
+      ui.virtualList({
+        key: 'ocf-home-scroll-' + revision,
+        w: 'full',
+        h: height,
+        estimatedRowHeight: rowHeight,
+        version: zh() ? 'zh' : 'en',
+        count,
+        renderRow,
+        scrollToIndex: state.target,
+        onScroll: (e) => {
+          const first = Math.max(0, Math.min(last, (e.y ?? 0) / rowHeight))
+          if (state.first === first && state.target === undefined) return
+          state.first = first
+          state.target = undefined
+          redraw()
+        },
+      }),
+      // The hit area is wider than the visible rail.
+      rail(
+        {
+          key: 'ocf-home-track',
+          pin: { top: 0, right: 0 },
+          w: 16,
+          h: height,
+          onScroll: wheel,
+        },
+        [
+          ui.box(
+            {
+              key: 'ocf-home-rail',
+              w: 16,
+              h: height,
+              onDrag: drag,
+              onHover: (e) => {
+                state.hover = !!e.entered
+                if (!state.hover) state.wheel = 0
+                redraw()
+              },
+            },
+            [
+              ui.box({ pin: { right: 4, top: 0 }, w: 6, h: height, radius: 3, fill: 'surface-2' }),
+              ui.box({
+                key: 'ocf-home-thumb',
+                pin: { right: 4, top },
+                w: 6,
+                h: thumb,
+                radius: 3,
+                fill: state.hover || state.drag ? 'icon-weak' : 'icon-weaker',
+              }),
+            ],
+          ),
+        ],
+      ),
+    ])
+  }
+
   // Home owns its selection independently of any session or draft. A matching
   // primary wins. After a swap the old primary still identifies its group.
   function homeSelection(dir: string) {
@@ -818,6 +937,34 @@ export = plugin.defineWindow((ctx) => {
       if (seen.has(normalized)) duplicates.add(normalized)
       seen.add(normalized)
     }
+    const renderRow = (i: number) => {
+      const path = folders[i]
+      const duplicate = duplicates.has(names[i].toLowerCase())
+      return ui.row(
+        {
+          key: 'ocf-home-folder-' + i,
+          w: 'full',
+          h: rowHeight,
+          gap: 8,
+          pl: 8,
+          pr: folders.length > homeRows ? 20 : 8,
+          align: 'center',
+          help: path,
+        },
+        [
+          ui.icon('folder', { size: 16, color: 'icon-base' }),
+          ui.text(duplicate ? short(path, 58) : names[i], {
+            size: 13,
+            weight: 'medium',
+            color: 'text-strong',
+            shrink: true,
+            truncate: true,
+            help: path,
+          }),
+          i === 0 && (related.length > 1 ? ui.badge({ text: t('引用', 'Reference') }) : primaryBadge()),
+        ],
+      )
+    }
     return ui.col({ key: 'ocf-home-current', w: 'full', gap: 6 }, [
       ui.row({ w: 'full', align: 'center', gap: 8 }, [
         ui.text(t('源文件夹（' + folders.length + '）', 'Source folders (' + folders.length + ')'), {
@@ -829,27 +976,7 @@ export = plugin.defineWindow((ctx) => {
         homeAction(t('管理', 'Manage'), manage, key),
       ]),
       !!problem && small(problem, { wrap: true, maxLines: 2, color: 'status-danger-strong' }),
-      ui.col(
-        { w: 'full', maxH: 160, scrollY: true, gap: 0 },
-        folders.map((path, i) => {
-          const duplicate = duplicates.has(names[i].toLowerCase())
-          return ui.row(
-            { key: 'ocf-home-folder-' + i, w: 'full', h: 32, gap: 8, px: 8, align: 'center', help: path },
-            [
-              ui.icon('folder', { size: 16, color: 'icon-base' }),
-              ui.text(duplicate ? short(path, 58) : names[i], {
-                size: 13,
-                weight: 'medium',
-                color: 'text-strong',
-                shrink: true,
-                truncate: true,
-                help: path,
-              }),
-              i === 0 && (related.length > 1 ? ui.badge({ text: t('引用', 'Reference') }) : primaryBadge()),
-            ],
-          )
-        }),
-      ),
+      homeFolders(folders.length, renderRow, group?.revision),
     ])
   }
   function projectList(place: 'home' | 'side' | 'library', dir: string) {
