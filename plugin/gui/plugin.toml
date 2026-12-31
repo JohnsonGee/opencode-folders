@@ -1,0 +1,8 @@
+id = "opencode-folders"
+name = "OpenCode Folders"
+description = "Local projects and source folders · 本地项目与源文件夹"
+version = "1.0.0"
+contract = "1.22"
+entry = "init.js"
+os = ["windows"]
+capabilities = ["server-rpc", "process"]

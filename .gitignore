@@ -1,0 +1,17 @@
+node_modules/
+dist*/
+release/
+.host-test-*/
+test/.*-test-*/
+test/rune/run-*/
+test/rune/.runs/
+.opencode/
+*.tgz
+*.log
+*.db*
+*.sqlite*
+.env*
+*.local
+*.zip
+.DS_Store
+Thumbs.db

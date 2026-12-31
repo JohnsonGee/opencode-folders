@@ -1,0 +1,41 @@
+{
+  "name": "opencode-folders",
+  "version": "1.0.0",
+  "description": "Local projects with a primary folder and named references for OpenCode Desktop on Windows",
+  "type": "module",
+  "private": true,
+  "license": "UNLICENSED",
+  "author": "JohnsonGee",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/JohnsonGee/opencode-folders.git"
+  },
+  "keywords": [
+    "opencode",
+    "opencode-plugin",
+    "desktop",
+    "projects",
+    "folders"
+  ],
+  "files": [
+    "plugin"
+  ],
+  "exports": {
+    ".": "./plugin/server.mjs",
+    "./gui-experimental": "./plugin/gui/plugin.toml"
+  },
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "npm run build && node --test test/*.test.mjs",
+    "test:host": "npm run build && node test/integration.mjs && node test/projects.integration.mjs",
+    "test:desktop": "node test/rune/projects.mjs --trust",
+    "package:windows": "npm run build && node scripts/package-windows.mjs",
+    "check:types": "node scripts/check-types.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.12",
+    "jsonc-parser": "3.3.1",
+    "typescript": "5.9.3",
+    "prettier": "3.7.4"
+  }
+}
