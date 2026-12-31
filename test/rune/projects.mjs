@@ -13,7 +13,7 @@ const english = has('--english')
 const group = english ? 'Product review' : '产品联调'
 const text = (zh, en) => (english ? en : zh)
 const newProject = text(/^新建本地项目$/, /^New local project$/)
-const projectHeading = text(/^本地项目/, /^Local projects/)
+const projectHeading = text(/^本地项目$/, /^Local projects$/)
 await run(
   async ({ project, folders, api, rpc, shot, waitFor, restart }) => {
     const tree = async () => (await rpc('ui.snapshot')).nodes
@@ -59,13 +59,8 @@ await run(
       await delay(400)
     }
     const projectList = async () => {
-      if (!vertical && has('--v26')) {
-        if (!(await select(newProject))) await click(projectHeading)
-      } else if (!vertical) {
-        await goHome()
-        const all = text(/^全部本地项目$/, /^All local projects$/)
-        if (!(await select(newProject)) && (await select(all))) await click(all)
-      }
+      // With the sidebar hidden the catalog is available below the draft.
+      if (!vertical && !(await select(newProject))) await click(projectHeading)
       await nodeFor(projectHeading)
       await nodeFor(newProject)
     }
@@ -84,7 +79,7 @@ await run(
       await click(text(/^保存$/, /^Save$/))
       await waitFor(tree, (nodes) => !nodes.some((n) => n.id === 'project_name'), 5000)
       await delay(300)
-      if (!vertical && has('--v26') && !(await select(morePattern))) await projectList()
+      if (!vertical && !(await select(morePattern))) await projectList()
     }
     const verifyDraft = async (dir) => {
       const name = path.basename(dir)

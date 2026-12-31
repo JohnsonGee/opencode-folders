@@ -866,109 +866,89 @@ module.exports = plugin.defineWindow((ctx) => {
     { h: 24, align: "center", px: 9, radius: 8, border: "border-base", borderWidth: 1, fill: "surface-1" },
     [small(t("主要", "Primary"), { weight: "medium", color: "text-base" })]
   );
+  const homeAction = (label, action, key) => button(problem ? t("重试", "Retry") : label, problem ? reloadCatalog : action, {
+    key,
+    variant: "neutral",
+    disabled: acting() || !ready && !problem
+  });
   function homeSelection(dir) {
-    const group = groupFor(dir);
-    const related = group ? [] : items.filter((g) => g.folders.slice(1).some((f) => equal(f.path, dir)));
+    const primary = groupFor(dir);
+    const related = primary ? [] : items.filter((g) => g.folders.slice(1).some((r) => equal(r.path, dir)));
+    const group = primary ?? (related.length === 1 ? related[0] : void 0);
+    const folders = group ? group.folders.map((r) => r.path) : [dir];
     const projects = !group && Server.Resource("/api/project", generation, false, { server: "local" }).json;
     const native = Array.isArray(projects) ? projects.find((p) => typeof p?.canonical === "string" && equal(p.canonical, dir)) : void 0;
-    const folderName = leaf(dir);
-    const name = group?.name || native?.name?.trim() || folderName;
-    const edit2 = () => editProject(dir, group, name);
-    const key = "ocf-home-more-" + (group?.id || "current");
-    const refs = group?.folders.slice(1) || [];
-    const addSource = related.length === 1 ? () => editProject(related[0].folders[0].path, related[0]) : edit2;
+    const key = "ocf-home-manage";
+    async function manage() {
+      if (group) return editProject(group.folders[0].path, group);
+      if (related.length > 1) {
+        const choice = await Menu.OpenAsync({
+          anchorKey: key,
+          label: t("选择要管理的项目", "Choose a project to manage"),
+          side: "bottom",
+          align: "end",
+          minWidth: 192,
+          items: [
+            ...related.map((g) => ({ id: g.id, title: g.name, detail: leaf(g.folders[0].path) })),
+            { kind: "separator" },
+            { id: "new", title: t("以此目录新建", "Use as primary") }
+          ]
+        });
+        if (!local()) return;
+        const target = related.find((g) => g.id === choice);
+        if (target) return editProject(target.folders[0].path, target);
+        if (choice !== "new") return;
+      }
+      return editProject(dir, void 0, native?.name?.trim() || leaf(dir));
+    }
+    const names = folders.map(leaf);
+    const seen = /* @__PURE__ */ new Set();
+    const duplicates = /* @__PURE__ */ new Set();
+    for (const name of names) {
+      const normalized = name.toLowerCase();
+      if (seen.has(normalized)) duplicates.add(normalized);
+      seen.add(normalized);
+    }
     return ui.col({ key: "ocf-home-current", w: "full", gap: 6 }, [
-      ui.row({ w: "full", align: "center", gap: 4 }, [
-        ui.text(heading(), { size: 14, weight: "semibold", color: "text-strong" }),
+      ui.row({ w: "full", align: "center", gap: 8 }, [
+        ui.text(t("源文件夹（" + folders.length + "）", "Source folders (" + folders.length + ")"), {
+          size: 14,
+          weight: "semibold",
+          color: "text-strong"
+        }),
         ui.spacer({ grow: 1 }),
-        button(t("全部本地项目", "All local projects"), openLibrary, { variant: "ghost-muted" }),
-        tool("refresh", t("刷新本地项目", "Refresh local projects"), reloadCatalog),
-        tool("plus", t("添加源文件夹", "Add source folders"), addSource, "ocf-new-home")
+        homeAction(t("管理", "Manage"), manage, key)
       ]),
       !!problem && small(problem, { wrap: true, maxLines: 2, color: "status-danger-strong" }),
-      ui.row(
-        {
-          key: "ocf-selected-folder",
-          w: "full",
-          align: "center",
-          gap: 8,
-          px: 10,
-          py: 8,
-          radius: 8,
-          fill: "surface-1",
-          border: "border-weak",
-          borderWidth: 1
-        },
-        [
-          ui.row(
-            {
-              grow: 1,
-              minW: 0,
-              gap: 9,
-              align: "center",
-              role: "button",
-              label: name,
-              help: dir,
-              focusable: true,
-              cursor: "pointer",
-              onPress: group ? () => start(group) : edit2
-            },
+      ui.col(
+        { w: "full", maxH: 160, scrollY: true, gap: 0 },
+        folders.map((path, i) => {
+          const duplicate = duplicates.has(names[i].toLowerCase());
+          return ui.row(
+            { key: "ocf-home-folder-" + i, w: "full", h: 32, gap: 8, px: 8, align: "center", help: path },
             [
               ui.icon("folder", { size: 16, color: "icon-base" }),
-              ui.col({ grow: 1, minW: 0, gap: 3 }, [
-                ui.row({ w: "full", align: "center", gap: 7 }, [
-                  ui.text(name, {
-                    size: 14,
-                    weight: "semibold",
-                    color: "text-strong",
-                    shrink: true,
-                    truncate: true
-                  }),
-                  name !== folderName && small(folderName, { shrink: true, truncate: true, help: dir }),
-                  related.length ? ui.badge({ text: t("引用", "Reference") }) : primaryBadge(),
-                  !!refs.length && small(
-                    t(
-                      refs.length + " 个引用",
-                      refs.length === 1 ? "1 reference" : refs.length + " references"
-                    )
-                  )
-                ]),
-                small(short(dir, 68), { truncate: true, dir: "ltr", help: dir })
-              ])
+              ui.text(duplicate ? short(path, 58) : names[i], {
+                size: 13,
+                weight: "medium",
+                color: "text-strong",
+                shrink: true,
+                truncate: true,
+                help: path
+              }),
+              i === 0 && (related.length > 1 ? ui.badge({ text: t("引用", "Reference") }) : primaryBadge())
             ]
-          ),
-          button(related.length ? t("以此目录新建", "Use as primary") : settings(), edit2, {
-            variant: "neutral"
-          }),
-          !!group && tool(
-            "outline-dots",
-            zh() ? name + " 的更多操作" : "More actions for " + name,
-            () => more(group, key),
-            key
-          )
-        ]
-      ),
-      related.length > 0 && ui.col(
-        { w: "full", maxH: 108, scrollY: true, gap: 3 },
-        related.map(
-          (g) => ui.row({ key: "ocf-linked-" + g.id, w: "full", align: "center", gap: 8, px: 10, py: 3 }, [
-            ui.icon("link", { size: 14, color: "icon-base" }),
-            ui.text(g.name, { size: 13, shrink: true, truncate: true, color: "text-strong" }),
-            small(t("主要 · ", "Primary · ") + leaf(g.folders[0].path), {
-              shrink: true,
-              truncate: true,
-              help: g.folders[0].path
-            }),
-            ui.spacer({ grow: 1 }),
-            button(settings(), () => editProject(g.folders[0].path, g))
-          ])
-        )
+          );
+        })
       )
     ]);
   }
   function projectList(place, dir) {
     const sidebar = place === "side";
     const hide = collapsed && sidebar;
+    const empty = place !== "home" && !hide && ready && !problem && !items.length;
+    const create = () => editProject();
+    const key = "ocf-new-" + place;
     return ui.col({ key: "ocf-list-" + place, w: "full", gap: 4 }, [
       ui.row({ w: "full", align: "center", gap: 2 }, [
         sidebar ? button(
@@ -980,19 +960,16 @@ module.exports = plugin.defineWindow((ctx) => {
           { variant: "ghost-muted", icon: hide ? "chevron-right" : "chevron-down" }
         ) : ui.text(heading(), { size: 14, weight: "semibold", color: "text-strong" }),
         ui.spacer({ grow: 1 }),
-        tool("refresh", t("刷新本地项目", "Refresh local projects"), reloadCatalog),
-        tool("plus", newTitle(), () => editProject(), "ocf-new-" + place)
+        place !== "home" && !empty && tool("refresh", t("刷新本地项目", "Refresh local projects"), reloadCatalog),
+        place === "home" ? homeAction(newTitle(), create, key) : !empty && tool("plus", newTitle(), create, key)
       ]),
       !hide && !!problem && small(problem, { wrap: true, maxLines: 2, color: "status-danger-strong" }),
-      !hide && !problem && ready && !items.length && button(t("添加本地项目", "Add local project"), () => editProject(), {
-        icon: "folder-add-left",
-        variant: "ghost-muted"
-      }),
+      empty && button(newTitle(), create, { key, icon: "plus", variant: "neutral" }),
       !hide && items.length > 0 && ui.col(
         { w: "full", gap: 2, maxH: sidebar ? 178 : place === "home" ? 188 : 360, scrollY: true },
         items.map((g) => {
           const primary = g.folders[0].path;
-          const key = "ocf-more-" + place + "-" + g.id;
+          const key2 = "ocf-more-" + place + "-" + g.id;
           const active = dir && equal(dir, primary);
           return ui.row(
             {
@@ -1037,8 +1014,8 @@ module.exports = plugin.defineWindow((ctx) => {
               tool(
                 "outline-dots",
                 zh() ? g.name + " 的更多操作" : "More actions for " + g.name,
-                () => more(g, key),
-                key
+                () => more(g, key2),
+                key2
               )
             ]
           );

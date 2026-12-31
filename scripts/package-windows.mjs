@@ -3,7 +3,15 @@ import path from 'node:path'
 import { createHash } from 'node:crypto'
 import { ID } from '../src/contract.mjs'
 
-const files = ['package.json', 'server.mjs', 'LICENSE-jsonc-parser.md', 'gui/init.js', 'gui/plugin.toml']
+const files = [
+  'package.json',
+  'server.mjs',
+  'LICENSE',
+  'LICENSE-jsonc-parser.md',
+  'gui/init.js',
+  'gui/plugin.toml',
+]
+const license = await readFile('LICENSE')
 const checks = []
 for (const [version, dist] of [
   ['2.6', 'dist-rune26'],
@@ -13,6 +21,7 @@ for (const [version, dist] of [
   await mkdir(path.join(destination, 'gui'), { recursive: true })
   for (const file of files) {
     const content = await readFile(path.join(dist, ID, file))
+    if (file === 'LICENSE' && !content.equals(license)) throw new Error('License mismatch in ' + dist)
     const target = path.join(destination, file)
     await writeFile(target, content)
     const digest = createHash('sha256').update(content).digest('hex').toUpperCase()
@@ -20,6 +29,7 @@ for (const [version, dist] of [
   }
 }
 await mkdir('release/docs', { recursive: true })
+await writeFile('release/LICENSE', license)
 for (const file of [
   'README.md',
   'README.zh-CN.md',

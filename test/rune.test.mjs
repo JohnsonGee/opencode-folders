@@ -436,10 +436,11 @@ for (const contract of ['1.21', '1.22']) {
       h.calls.map((c) => c.method),
       ['catalog'],
     )
-    for (const entry of ['side', 'home']) assert.match(h.labels(entry), /本地项目.*Store/)
+    assert.match(h.labels('side'), /本地项目.*Store/)
+    selectedHome(h, root, ['主项目', 'frontend', '产品 文档'])
     await h.press('本地项目', 'side')
     assert.doesNotMatch(h.labels('side'), /Store/)
-    assert.match(h.labels('home'), /Store/)
+    selectedHome(h, root, ['主项目', 'frontend', '产品 文档'])
     await h.press('本地项目', 'side')
     await h.press('Store', 'side')
     assert.deepEqual(h.opened, [{ directory: root, serverKey: 'local' }])
@@ -462,59 +463,85 @@ for (const contract of ['1.21', '1.22']) {
   })
 }
 
-// The native Home selection is not necessarily the active composer or last session.
-function homeFor(h, dir) {
-  const controls = h.nodes('home', dir)
-  return {
-    text: controls
-      .flatMap((n) => [n.literal, n.props.text, n.props.label])
-      .filter(Boolean)
-      .join(' '),
-    async click(label, index = 0) {
-      const entry = controls.filter((n) => n.props.onPress && [n.props.text, n.props.label].includes(label))[
-        index
-      ]
-      assert.ok(entry, 'Missing Home action ' + label)
-      await h.invoke(entry.props.onPress)
-    },
+// Home's slot owns its native project selection independently of the routed session.
+// In this state, even a clickable row without a visible button violates the contract.
+function selectedHome(h, dir, names, primary = true) {
+  const nodes = h.nodes('home', dir)
+  const zh = h.env.locale.startsWith('zh')
+  const interactive = nodes.filter(
+    ({ kind, props }) =>
+      ['button', 'iconButton', 'field', 'checkbox', 'switch', 'option'].includes(kind) ||
+      props.role === 'button' ||
+      props.focusable ||
+      props.cursor === 'pointer' ||
+      Object.keys(props).some((key) => /^on[A-Z]/.test(key) && typeof props[key] === 'function'),
+  )
+  assert.equal(interactive.length, 1, 'Only Manage can be interactive on a selected project')
+  const [action] = interactive
+  assert.equal(action.kind, 'button')
+  assert.equal(action.props.text, zh ? '管理' : 'Manage')
+  assert.equal(typeof action.props.onPress, 'function')
+  assert.ok(!action.props.disabled)
+  for (const node of nodes) {
+    const icon = node.kind === 'icon' ? node.literal : node.props.icon
+    assert.doesNotMatch(icon ?? '', /plus|refresh|dots|more|folder-add/)
   }
+  const visible = nodes
+    .filter((n) => n !== action && n.kind !== 'icon')
+    .flatMap((n) => [n.literal, n.props.text])
+    .filter((s) => s != null)
+  const badge = primary ? (zh ? '主要' : 'Primary') : zh ? '引用' : 'Reference'
+  assert.deepEqual(visible, [
+    zh ? '源文件夹（' + names.length + '）' : 'Source folders (' + names.length + ')',
+    names[0],
+    badge,
+    ...names.slice(1),
+  ])
+  return { manage: () => h.invoke(action.props.onPress, {}) }
 }
-test('首页在空清单时带出左侧项目，两个入口均预填同一路径，取消和重新选择不写入', async () => {
+
+test('原生项目尚未分组时只预览目录名，管理预填完整路径和原生名称，取消后不写入', async () => {
   const h = await fixture({ projects: [], directory: other })
   h.env.nativeProjects = [
     { name: 'Portal', canonical: root },
     { name: 'Tools', canonical: other },
   ]
-  const a = homeFor(h, root)
-  assert.match(a.text, /Portal.*主要/)
-  assert.doesNotMatch(a.text, /添加本地项目|Tools/)
-  await a.click('本地项目设置')
+  const { manage } = selectedHome(h, root, ['主项目'])
+  assert.deepEqual(
+    h.calls.map((c) => c.method),
+    ['catalog'],
+  )
+  await manage()
   assert.equal(h.field('project_name').Text(), 'Portal')
   assert.match(h.labels(0), /主项目.*主要/)
   assert.equal(h.calls.at(-1).options.directory, root)
   await h.press('取消')
-  await homeFor(h, other).click('添加源文件夹')
+  await selectedHome(h, other, ['tools']).manage()
   assert.equal(h.field('project_name').Text(), 'Tools')
   assert.equal(h.calls.at(-1).options.directory, other)
+  await h.press('取消')
   assert.equal(h.writes().length, 0)
   assert.deepEqual(h.picks, [])
   assert.equal(h.processes.length, 0)
+  assert.deepEqual(h.opened, [])
+  assert.deepEqual(h.menus, [])
 })
-test('Home settings preserve unsaved edits per full path, including same-name repositories', async () => {
+
+test('Home Manage preserves drafts per full path, including same-name repositories', async () => {
   const h = await fixture({ projects: [], locale: 'en-US', directory: other })
   const a = 'C:\\checkout one\\app',
     b = 'D:\\checkout two\\app'
-  await homeFor(h, a).click('Add source folders')
+  await selectedHome(h, a, ['app']).manage()
   h.field('project_name').SetText('Checkout A')
   h.env.paths = [frontend]
   await h.press('Add folders')
   h.dismiss()
-  await homeFor(h, b).click('Local project settings')
+  await selectedHome(h, b, ['app']).manage()
   assert.equal(h.field('project_name').Text(), 'app')
   assert.match(h.labels(), /Source folders\s+1/)
   assert.doesNotMatch(h.labels(), /frontend/)
   await h.press('Cancel')
-  await homeFor(h, a).click('Local project settings')
+  await selectedHome(h, a, ['app']).manage()
   assert.equal(h.field('project_name').Text(), 'Checkout A')
   await h.press('Save')
   assert.equal(h.writes().length, 1)
@@ -522,17 +549,19 @@ test('Home settings preserve unsaved edits per full path, including same-name re
     h.writes()[0].input.folders.map((r) => r.path),
     [a, frontend],
   )
-  assert.match(homeFor(h, a).text, /Checkout A.*Primary.*1 reference/)
-  assert.doesNotMatch(homeFor(h, b).text, /Checkout A/)
-  await homeFor(h, a).click('Add source folders')
+  selectedHome(h, b, ['app'])
+  await selectedHome(h, a, ['app', 'frontend']).manage()
   assert.equal(h.field('project_name').Text(), 'Checkout A')
   assert.match(h.labels(), /Source folders\s+2/)
 })
-test('首页未选项目时保留原空白新建，不使用上次会话目录', async () => {
+
+test('首页未选项目且清单为空时只有一个新建入口，不使用上次会话目录', async () => {
   const h = await fixture({ projects: [], directory: root })
-  const home = homeFor(h, '')
-  assert.match(home.text, /添加本地项目/)
-  await home.click('新建本地项目')
+  const actions = h.nodes('home', '').filter((n) => n.props.onPress)
+  assert.equal(actions.length, 1)
+  const [add] = actions
+  assert.equal(add.props.text, '新建本地项目')
+  await h.invoke(add.props.onPress, {})
   assert.equal(h.field('project_name').Text(), '')
   assert.match(h.labels(), /源文件夹\s+0/)
   assert.deepEqual(
@@ -540,30 +569,110 @@ test('首页未选项目时保留原空白新建，不使用上次会话目录',
     ['catalog'],
   )
 })
-test('原生选择只看完整目录，匹配已有项目排除无关项目，仍可打开全量列表', async () => {
-  const h = await fixture({ projects: [sample(), second()] })
-  const home = homeFor(h, root.replaceAll('\\', '/').toUpperCase() + '/')
-  assert.match(home.text, /Store.*主要.*2 个引用/)
-  assert.doesNotMatch(home.text, /Tools/)
-  await home.click('全部本地项目')
-  assert.match(h.labels(), /Store.*Tools/)
-  assert.doesNotMatch(homeFor(h, root + '-copy').text, /Store|Tools/)
+
+test('清单加载失败时仅保留重试，成功后恢复当前项目唯一管理入口', async () => {
+  const h = await fixture()
+  h.env.override = (c) => (c.method === 'catalog' ? { ok: false, error: '读取失败' } : undefined)
+  await h.press('刷新本地项目', 'side')
+  const actions = h.nodes('home', root).filter((n) => n.props.onPress)
+  assert.equal(actions.length, 1)
+  assert.equal(actions[0].props.text, '重试')
+  h.env.override = undefined
+  await h.invoke(actions[0].props.onPress, {})
+  selectedHome(h, root, ['主项目', 'frontend', '产品 文档'])
+  assert.equal(h.writes().length, 0)
 })
-test('一个目录被多组引用时，按用户选择的组打开真实主目录，原有主项目优先', async () => {
+
+test('选择主目录后按完整路径匹配，只展示源目录名及其顺序，清除选择后还原全部项目', async () => {
+  const h = await fixture({ projects: [sample(), second()], directory: '' })
+  const names = ['主项目', 'frontend', '产品 文档']
+  selectedHome(h, root.replaceAll('\\', '/').toUpperCase() + '/', names)
+  selectedHome(h, root + '-copy', ['主项目-copy'])
+  await selectedHome(h, root, names).manage()
+  assert.equal(h.field('project_name').Text(), 'Store')
+  assert.equal(h.calls.at(-1).options.directory, root)
+  await h.press('取消')
+  assert.match(h.labels('home'), /本地项目.*新建本地项目.*Store.*Tools/)
+  assert.doesNotMatch(h.labels('home'), /刷新本地项目|添加本地项目/)
+  await h.press('Store', 'home')
+  assert.deepEqual(h.opened, [{ directory: root, serverKey: 'local' }])
+  assert.equal(h.writes().length, 0)
+})
+
+test('同组同名目录按路径消歧，其他目录只显示名称，管理仍指向主目录', async () => {
+  const a = 'C:\\client\\Frontend'
+  const b = 'D:\\admin\\frontend'
+  const group = { ...sample(), folders: [row('site', a), row('admin', b), manual] }
+  const h = await fixture({ projects: [group], locale: 'en-US', contract: '1.21' })
+  selectedHome(h, a, [a, b, '产品 文档'])
+  await selectedHome(h, b, [a, b, '产品 文档']).manage()
+  assert.equal(h.calls.at(-1).options.directory, a)
+  assert.equal(h.field('project_name').Text(), group.name)
+  assert.deepEqual(h.menus, [])
+  assert.equal(h.writes().length, 0)
+})
+
+test('唯一关联组按主目录顺序预览，管理直接编辑所属组，切换主要后原路径继续指向该组', async () => {
+  const h = await fixture({ projects: [sample(), second()], directory: other })
+  await selectedHome(h, frontend, ['主项目', 'frontend', '产品 文档']).manage()
+  assert.equal(h.field('project_name').Text(), 'Store')
+  assert.equal(h.calls.at(-1).options.directory, root)
+  assert.match(h.labels(0), /主项目.*主要/)
+  await h.press('设为主要', 1)
+  await h.press('保存')
+  assert.deepEqual(
+    h.writes().map((c) => c.method),
+    ['put'],
+  )
+  await selectedHome(h, root, ['frontend', '主项目', '产品 文档']).manage()
+  assert.equal(h.calls.at(-1).options.directory, frontend)
+  assert.equal(h.field('project_name').Text(), 'Store')
+  assert.deepEqual(h.menus, [])
+  assert.deepEqual(h.opened, [])
+})
+
+test('多组共享时仅管理按钮可打开选择菜单，选择、取消或新建都不会默认打开第一个组', async () => {
   const tools = second()
   tools.folders.push(web)
   const h = await fixture({ projects: [sample(), tools] })
-  const ref = homeFor(h, frontend)
-  assert.match(ref.text, /引用.*Store.*Tools/)
-  await ref.click('本地项目设置', 1)
-  assert.equal(h.field('project_name').Text(), 'Tools')
-  assert.equal(h.calls.at(-1).options.directory, other)
-  await h.press('取消')
-  await ref.click('以此目录新建')
+  h.env.locale = 'en-US'
+  selectedHome(h, frontend, ['frontend'], false)
+  h.env.locale = 'zh-CN'
+  const { manage } = selectedHome(h, frontend, ['frontend'], false)
+  assert.equal(h.menus.length, 0)
+  await manage()
+  assert.equal(h.modal(), undefined)
+  assert.equal(h.menus.length, 1)
+  const options = h.menus[0].items.filter((i) => i.id)
+  assert.deepEqual(options.map((i) => i.id).sort(), ['new', 'store', 'tools'])
+  assert.equal(options.find((i) => i.id === 'new').title, '以此目录新建')
+  assert.deepEqual(
+    h.calls.map((c) => c.method),
+    ['catalog'],
+  )
+  for (const group of [tools, sample()]) {
+    assert.ok(options.find((i) => i.id === group.id).title.includes(group.name))
+    h.env.choice = group.id
+    await manage()
+    assert.equal(h.field('project_name').Text(), group.name)
+    assert.equal(h.calls.at(-1).options.directory, group.folders[0].path)
+    await h.press('取消')
+  }
+  assert.equal(h.writes().length, 0)
+  h.env.choice = 'new'
+  await manage()
   assert.equal(h.field('project_name').Text(), 'frontend')
+  assert.match(h.labels(0), /frontend.*主要/)
+  assert.equal(h.calls.at(-1).options.directory, frontend)
+  h.field('project_name').SetText('Client')
   await h.press('保存')
-  assert.doesNotMatch(homeFor(h, frontend).text, /Store|Tools/)
   assert.equal(h.writes().length, 1)
+  const count = h.menus.length
+  await selectedHome(h, frontend, ['frontend']).manage()
+  assert.equal(h.menus.length, count, 'A matching primary must bypass the reference picker')
+  assert.equal(h.field('project_name').Text(), 'Client')
+  assert.equal(h.find('保存').disabled, true)
+  assert.deepEqual(h.opened, [])
 })
 
 test('English follows the host locale in menus, editors and server errors', async () => {
@@ -750,12 +859,13 @@ test('侧栏更多操作支持显示与移除，取消时保留，确认后只�
 })
 
 test('主目录失效阻止打开草稿，引用失效仍允许取消关联', async () => {
-  const h = await fixture()
+  const h = await fixture({ directory: '' })
   h.location(root).rootStatus = '文件夹不存在'
   await h.press('Store', 'home')
   assert.equal(h.opened.length, 0)
   assert.match(h.messages.flat().join(' '), /无法打开主目录.*文件夹不存在/)
   h.location(root).rootStatus = ''
+  h.env.directory = root
   h.env.status = { [docs]: { status: '文件夹不存在' } }
   await h.open()
   assert.match(h.labels(2), /文件夹不存在/)

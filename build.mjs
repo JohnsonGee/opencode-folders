@@ -50,6 +50,7 @@ for (const [out, contract, capability] of [
         type: 'module',
         version: pkg.version,
         description: pkg.description,
+        license: pkg.license,
         private: true,
         exports: { '.': './server.mjs', './gui-experimental': './gui/plugin.toml' },
       },
@@ -57,8 +58,9 @@ for (const [out, contract, capability] of [
       2,
     ) + '\n',
   )
-  const license = await readFile('node_modules/jsonc-parser/LICENSE.md', 'utf8')
-  await writeFile(folder + '/LICENSE-jsonc-parser.md', license.replaceAll('\r\n', '\n'))
+  await copyFile('LICENSE', folder + '/LICENSE')
+  const parserLicense = await readFile('node_modules/jsonc-parser/LICENSE.md', 'utf8')
+  await writeFile(folder + '/LICENSE-jsonc-parser.md', parserLicense.replaceAll('\r\n', '\n'))
   console.log('Built ' + folder + ' · ' + contract)
 }
 // The GitHub install target is the least-privilege manifest for OpenCode 2.7.

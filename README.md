@@ -20,13 +20,13 @@ The repositories keep their own files, Git history and branches. OpenCode contin
 
 ## Add folders to an existing OpenCode project
 
-Select a project in the left column on Home. Choose **Local project settings** or **+** in the Local projects section. The editor starts with the selected folder marked **Primary** and loads any saved sources. Add the other folders and save. Switching the selection alone never creates a project.
+On Home in OpenCode 2.7, select a project in the left column. **Source folders** lists the directories below the search box, with the primary folder first. On first use, the selected directory appears here. Choose **Manage**, add your other folders and save. Switching projects alone never creates a record.
 
-If the selected folder is a reference, the associated projects appear below it with their actual primary folders. Open the matching project's settings to edit its sources. Use **All local projects** to browse the full list or create a separate project.
+After a primary change, you can still manage the same group from its old folder. If several projects reference a folder, **Manage** asks which project to edit. If the directory is itself a primary folder, that project takes priority.
 
 ## Create a local project
 
-1. Choose **+** in the sidebar's **Local projects** section or in **All local projects**. When the sidebar is hidden, choose **Local projects** below a new draft. You can also type `/folders` in a session to use its current folder.
+1. Clear the selection on Home and choose **New local project**. You can also use **+** in **Local projects** in the sidebar or below a new draft. Type `/folders` in a session to use its current folder.
 2. Enter a unique project name and add your source folders. Hold Ctrl to select several folders in one directory, or paste one absolute path per line.
 3. Choose the primary folder. Give each additional folder a short alias without the `@` prefix. A description tells the agent when that folder is relevant.
 4. Save, then click the project name to open a new draft in the primary folder. In the composer, type `@` and select the references you want.
@@ -39,7 +39,7 @@ The plugin follows OpenCode’s interface language, with English and Simplified 
 
 ## Change the primary folder
 
-Choose **⋯ → Local project settings**. Hover over a folder or click its name and select **Set as primary**. The previous primary becomes a reference. Each directory can be primary for only one local project. This choice applies to drafts opened from this plugin. The built-in project picker continues to use OpenCode’s own project identities.
+Select a project on Home and choose **Manage**, or use **⋯ → Local project settings** in the local project list. Hover over a folder or click its name, choose **Set as primary** and save. The previous primary becomes a reference. Each directory can be primary for only one local project. This choice applies to drafts opened from this plugin. The built-in project picker continues to use OpenCode’s own project identities.
 
 **Changing the primary folder leaves existing sessions in place by default.** To continue the current conversation in the new folder, explicitly select the option to move the current session. The original folder must remain in that project. OpenCode can also move child sessions in the same directory. The plugin checks their locations after the move.
 
@@ -55,53 +55,22 @@ Local storage controls where the project list is saved. OpenCode and your chosen
 
 ## Install on Windows
 
-Use **one installation method** with OpenCode Desktop’s built-in local server. This community plugin uses OpenCode’s [experimental GUI API](https://opencode.ai/docs/build/plugins/gui/).
-
-| OpenCode Desktop | Installation target | GUI capabilities |
-| --- | --- | --- |
-| 2.7.x | Windows installer, GitHub repository root or `dist-rune/opencode-folders/` | `server-rpc`, `process` |
-| 2.6.x | Windows installer or `dist-rune26/opencode-folders/` | `server-write`, `process` |
-
-### GitHub or a local checkout on 2.7
-
-With the OpenCode CLI available on your PATH, run the [plugin installation command](https://opencode.ai/docs/plugins/#manage).
-
-```powershell
-opencode plugin add 'github:JohnsonGee/opencode-folders#main'
-```
-
-Alternatively, add the path to your local checkout of [JohnsonGee/opencode-folders](https://github.com/JohnsonGee/opencode-folders) to the `plugins` array in your global `opencode.jsonc`. Replace the example path and keep any existing entries.
+**OpenCode Desktop 2.7** · Open `opencode.json` or `opencode.jsonc` under `%USERPROFILE%\.config\opencode\`. If you already have a `plugins` array, append only the package string.
 
 ```json
 {
-  "plugins": ["D:/tools/opencode-folders"]
+  "plugins": ["github:JohnsonGee/opencode-folders#main"]
 }
 ```
 
-The root `package.json` loads `plugin/server.mjs` and `plugin/gui/plugin.toml`. For 2.6, build the matching package below and point the same setting at `D:/tools/opencode-folders/dist-rune26/opencode-folders` instead.
+Save the file and approve **OpenCode Folders** under **Settings → Extensions → Plugins**. [OpenCode checks for updates](https://opencode.ai/docs/plugins/#manage) automatically on `#main`.
 
-### Windows installer on 2.6 or 2.7
-
-From the extracted Windows package, run `.\Install.ps1` in PowerShell. It verifies the checksums and copies the appropriate local plugin into OpenCode's plugin directory. Use `.\Install.ps1 -CheckOnly` for a preview. It will never overwrite a different package.
-
-### Updates
-
-The [OpenCode package manager](https://opencode.ai/docs/plugins/#manage) checks tracked branches such as `#main` at startup and every 24 hours. The branch follows every commit on main, including changes between releases. Install without the suffix if you prefer manual updates. For the tracked installation above, check or update only this package with the commands below.
-
-```powershell
-opencode plugin check
-opencode plugin update 'github:JohnsonGee/opencode-folders#main'
-```
-
-For announcements, subscribe to [GitHub releases](https://github.com/JohnsonGee/opencode-folders/releases). Manually copied folders and local checkouts are outside the package manager's auto-update cycle. Desktop can ask you to review changed files again. The plugin runs no updater of its own.
-
-### First launch
-
-Review and approve the plugin in **Settings → Extensions → Plugins**. The two builds use different permissions for calls to the local plugin service. The `process` permission lets the plugin launch a Windows folder picker through PowerShell 7. If multi-select is unavailable, add one folder at a time or paste several paths. You may need to approve the plugin again after an update.
-
-If a reference does not appear, check the primary folder and alias, then refresh the project or run `/reload`. Avoid duplicate installations with the same plugin ID.
+**OpenCode Desktop 2.6** · Use the 2.6 plugin from the [Windows build](#build-and-test).
 
 ## Build and test
+
+<details>
+<summary>Developer guide</summary>
 
 Use Node.js 22.12 or later and npm from the repository root.
 
@@ -115,10 +84,12 @@ npm run package:windows
 
 `npm test` builds both editions and runs the automated tests. The host tests use an isolated OpenCode service. Set `OPENCODE_TEST_CLI` to the full path of the test CLI if Desktop is installed outside the default location. For the 2.6 build, set `FOLDERS_TEST_26=1` for the host test.
 
-Packaging creates `release/Install.ps1` and the matching Windows plugin files. Run the installer separately to install the build locally.
+Packaging creates `release/Install.ps1` and the Windows plugin files. Running the installer selects the matching Desktop version.
 
 For a visual smoke test, run `npm run test:desktop -- --sidebar --english --dark`. The isolated desktop tests require the matching OpenCode binaries. Use `RUNE_TEST_BIN` for a nondefault installation directory and `--v26` for 2.6.0. See [the contributor guide](AGENTS.md) for additional checks.
 
-## Distribution
+</details>
 
-OpenCode Folders is an independent community project. This version is distributed through GitHub and local packages. It has no npm release or open-source license at present. The bundled JSONC parser retains its [third-party license](plugin/LICENSE-jsonc-parser.md).
+## Distribution and license
+
+OpenCode Folders is available under the [MIT License](LICENSE). You may use it commercially, modify it and redistribute it. Keep the copyright and permission notices in all copies or substantial portions. The bundled JSONC parser retains [Microsoft’s MIT notice](plugin/LICENSE-jsonc-parser.md). The project is distributed through GitHub and local packages and has no npm release.

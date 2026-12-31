@@ -13,7 +13,7 @@ if ($baseDir -notmatch '^(?:[A-Za-z]:[\\/]|\\\\[^?\\.][^\\]+\\[^\\]+)') {
 $base = [IO.Path]::GetFullPath((Join-Path $baseDir 'opencode'))
 $plugins = Join-Path $base 'plugins'
 $packageId = 'opencode-folders'
-$runtime = 'package.json', 'server.mjs', 'LICENSE-jsonc-parser.md', 'gui/init.js', 'gui/plugin.toml'
+$runtime = 'package.json', 'server.mjs', 'LICENSE', 'LICENSE-jsonc-parser.md', 'gui/init.js', 'gui/plugin.toml'
 function Assert-FoldersPath([string]$Path) {
     $current = [IO.Path]::GetFullPath($Path)
     while ($current) {
@@ -51,6 +51,13 @@ foreach ($line in (Get-Content -LiteralPath $manifest -Encoding UTF8)) {
     $checks.Add($Matches[3], $Matches[1])
 }
 if ($checks.Count -ne $runtime.Count) { throw 'Incomplete checksum list.' }
+# The distribution root carries the same license as each installed plugin.
+$licensePath = Join-Path $PSScriptRoot 'LICENSE'
+Assert-FoldersPath $licensePath
+if (-not (Test-Path -LiteralPath $licensePath -PathType Leaf) -or
+    (Get-FileHash -Algorithm SHA256 -LiteralPath $licensePath).Hash -ne $checks['LICENSE']) {
+    throw 'The distribution license is missing or differs from the verified plugin license.'
+}
 function Assert-PackageFiles([string]$Path) {
     foreach ($file in $runtime) {
         $item = Join-Path $Path $file

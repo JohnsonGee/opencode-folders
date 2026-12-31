@@ -53,43 +53,67 @@ await run(
       if (!selected(await tree(), dir)) await click(nativeRow(dir), 'built-in row ' + path.basename(dir))
       await wait((nodes) => selected(nodes, dir), 'active project ' + path.basename(dir))
     }
-    const panel = (nodes) => {
+    const childrenOf = (nodes, root) => {
       // Only match the plugin's own surface. The same directory name also occurs in the
       // native project list, session rows, search placeholder and recent toasts.
-      const ids = new Set(['plugin-home-main'])
+      const ids = new Set([root])
       return nodes.filter((n) => {
         if (!ids.has(n.parent)) return false
         ids.add(n.id)
         return true
       })
     }
-    const settings = button(t('本地项目设置', 'Local project settings'))
-    const addSource = button(t('添加源文件夹', 'Add source folders'))
+    const panel = (nodes) => childrenOf(nodes, 'plugin-home-main')
+    const manageLabel = t('管理', 'Manage')
     const primary = t('主要', 'Primary')
-    const homeCard = async (dir, primaryDir = dir) => {
+    const homeCard = async (dir, paths = [dir]) => {
+      const title = t('源文件夹（' + paths.length + '）', 'Source folders (' + paths.length + ')')
+      const names = paths.map((folder) => path.basename(folder))
       const nodes = await wait(
         (ns) => {
           const card = panel(ns)
-          const leaf = path.basename(dir)
           return (
-            selected(ns, dir) &&
-            card.some(settings) &&
-            card.some(addSource) &&
-            card.some((n) => n.parent === 'ocf-selected-folder' && button(leaf)(n)) &&
-            card.some((n) => n.label?.endsWith('\\' + leaf)) &&
-            (primaryDir === dir
-              ? card.some((n) => n.label === primary)
-              : card.some((n) => n.label === primary + ' · ' + path.basename(primaryDir)))
+            selected(ns, dir) && card.some((n) => n.label === title) && card.some((n) => n.label === names[0])
           )
         },
-        'selected project card for ' + path.basename(dir),
+        title + ' for ' + path.basename(dir) + ' with primary folder ' + names[0],
       )
-      return panel(nodes)
+      const card = panel(nodes)
+      // Check the labelled actions and the input targets independently. Empty labels on
+      // an icon or a focusable row must not hide an extra control from the regression.
+      const actions = card.filter((n) => n.role === 'button')
+      assert.deepEqual(
+        actions.map((n) => n.label),
+        [manageLabel],
+      )
+      const targets = new Set(card.map((n) => n.id))
+      const { elements } = await rpc('ui.state')
+      assert.deepEqual(
+        elements
+          .filter((e) => targets.has(e.id) && (e.clickable || e.focusable || e.editor))
+          .map((e) => e.id),
+        [actions[0].id],
+      )
+      const text = (ns) => ns.filter((n) => n.role === 'text').map((n) => n.label)
+      const rows = card.filter((n) => /^ocf-home-folder-\d+$/.test(n.id))
+      assert.deepEqual(
+        rows.map((n) => n.id),
+        names.map((_, i) => 'ocf-home-folder-' + i),
+      )
+      for (const [i, row] of rows.entries()) {
+        assert.deepEqual(text(childrenOf(card, row.id)), i === 0 ? [names[0], primary] : [names[i]])
+      }
+      // Reject old catalog actions, paths, aliases, badges and any stray second primary.
+      assert.deepEqual(
+        card.filter((n) => n.label && n.label !== manageLabel).map((n) => n.label),
+        [title, names[0], primary, ...names.slice(1)],
+      )
+      return actions[0]
     }
     const row = (i, dir) => (n) => n.parent === 'ocf-ref-' + i && button(path.basename(dir))(n)
-    const openSettings = async (dir, paths, shotName, via = settings) => {
-      const card = await homeCard(dir, paths[0])
-      await rpc('ui.focus', { target: card.find(via).element })
+    const openSettings = async (dir, paths, shotName, visiblePaths = paths) => {
+      const manage = await homeCard(dir, visiblePaths)
+      await rpc('ui.focus', { target: manage.element })
       await wait(
         (nodes) => nodes.some((n) => n.id === 'project_name') && nodes.some(row(0, paths[0])),
         'prefilled project',
@@ -159,10 +183,17 @@ await run(
         (ns) => ns.some(nativeRow(a)) && ns.some(nativeRow(b)),
         'two independent native project rows',
       )
-      await shot('native-list')
+      for (const dir of [a, b]) {
+        if (selected(await tree(), dir)) await click(nativeRow(dir), 'clear native project selection')
+      }
+      const empty = panel(await shot('native-list'))
+      assert.deepEqual(
+        empty.filter((n) => n.role === 'button').map((n) => n.label),
+        [t('新建本地项目', 'New local project')],
+      )
       await selectProject(b)
       await shot('selected-b')
-      await openSettings(b, [b], 'prefilled-b-plus', addSource)
+      await openSettings(b, [b], 'prefilled-b')
       await append(extra)
       await click(button(t('取消', 'Cancel')), 'cancel changes')
       await click(button(t('放弃修改', 'Discard')), 'discard changes')
@@ -184,7 +215,8 @@ await run(
       await refs(b, [])
       console.log('PASS switching native projects and dismissing the editor writes nothing')
       await selectProject(a)
-      await openSettings(a, [a, extra], 'restored-draft-a')
+      // While editing has been dismissed, the Home list must still reflect the saved state.
+      await openSettings(a, [a, extra], 'restored-draft-a', [a])
       await save()
       const [saved] = await catalog()
       assert.equal(saved.name, path.basename(a))
@@ -194,12 +226,13 @@ await run(
       )
       await refs(a, [extra])
       await refs(b, [])
+      await homeCard(a, [a, extra])
       await shot('saved-a')
       await selectProject(b)
       await openSettings(b, [b], 'after-save-b')
       await esc()
       await selectProject(a)
-      await openSettings(a, [a, extra], 'after-save-a', addSource)
+      await openSettings(a, [a, extra], 'after-save-a')
       await esc()
       assert.deepEqual(await catalog(), [saved])
       await click((n) => n.id === 'r-' + sessions[0].id, 'open the original session on A')
@@ -212,12 +245,12 @@ await run(
       await shot('mentions-a')
       await click(mention, 'select reference')
       await wait((ns) => !ns.some((n) => n.id === 'mentions'), 'closed mention picker')
-      console.log('PASS Home prefilled the directory and default name, saved references are scoped to A')
+      console.log('PASS Home shows folder names in order, a single primary badge and one Manage action')
       await restart()
       await approve()
       await home()
       await selectProject(a)
-      await homeCard(a)
+      await homeCard(a, [a, extra])
       await shot('reopened-a')
       await openSettings(a, [a, extra], 'reopened-editor-a')
       await click(row(1, extra), 'expand second folder')
@@ -236,11 +269,9 @@ await run(
       await selectProject(b)
       await homeCard(b)
       await selectProject(a)
-      await homeCard(a, extra)
+      await homeCard(a, [extra, a])
       await shot('linked-a')
       await openSettings(a, [extra, a], 'linked-editor-a')
-      await esc()
-      await openSettings(a, [extra, a], 'linked-plus-a', addSource)
       await esc()
       for (const s of sessions) {
         const { data } = await api('session/' + s.id)

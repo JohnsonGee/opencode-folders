@@ -15,11 +15,8 @@ await run(
     }
     await click((n) => n.role === 'button' && /^启用$|^Enable( plugin)?$/.test(n.label))
     await delay(500)
-    await click((n) => n.id === 'home' || (n.role === 'button' && n.label === text('主页', 'Home')))
-    await delay(350)
     const project = text('在线商城', 'Storefront')
-    const allProjects = (n) => n.role === 'button' && n.label === text('全部本地项目', 'All local projects')
-    if ((await nodes()).some(allProjects)) await click(allProjects)
+    await click((n) => n.role === 'button' && n.label === text('本地项目', 'Local projects'))
     await click((n) => n.role === 'button' && n.label === text('新建本地项目', 'New local project'))
     const names = [
       'store-api',
