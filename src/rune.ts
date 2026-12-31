@@ -41,7 +41,10 @@ type Reply = {
   group?: Group
 }
 type Method = 'catalog' | 'list' | 'put' | 'forget' | 'save' | 'switchSession'
-const leaf = (s: string) => s.slice(Math.max(s.lastIndexOf('/'), s.lastIndexOf('\\')) + 1) || s
+const leaf = (s: string) => {
+  const path = s.replace(/[\\/]+$/, '')
+  return path.slice(Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\')) + 1) || s
+}
 const short = (s: string, n = 48) => (s.length <= n ? s : s.slice(0, 10) + '…' + s.slice(11 - n))
 const pathKey = (s: string) => s.replaceAll('\\', '/').replace(/\/+$/, '').toLowerCase()
 const equal = (a: string, b: string) => pathKey(a) === pathKey(b)
@@ -112,6 +115,7 @@ export = plugin.defineWindow((ctx) => {
   let selected: Group | undefined
   let scope: Scope = 'local',
     directory = '',
+    nativeName = '',
     warning = '',
     error = '',
     busy = ''
@@ -267,7 +271,7 @@ export = plugin.defineWindow((ctx) => {
           : directory
             ? [currentRow(directory, page?.project.entries || [])]
             : []
-    projectName.SetText(selected?.name || leaf(directory))
+    projectName.SetText(selected?.name || nativeName || leaf(directory))
     defaults = signature()
     if (first) {
       const draft = drafts.find((d) => d.key === draftKey)
@@ -292,11 +296,12 @@ export = plugin.defineWindow((ctx) => {
     }
     redraw()
   }
-  async function open(dir = '', group?: Group, fromList = false) {
+  async function open(dir = '', group?: Group, fromList = false, suggestedName = '') {
     if (!local() || Dialog.IsOpen(dialogID)) return
     returnToList = fromList
     const stamp = ++epoch
     directory = dir
+    nativeName = suggestedName
     selected = group
     scope = 'local'
     page = undefined
@@ -637,7 +642,7 @@ export = plugin.defineWindow((ctx) => {
         sessionID
           ? t('项目已保存，当前会话已移动', 'Project saved and session moved')
           : t('本地项目已保存', 'Local project saved'),
-        name + '  ·  ' + leaf(target),
+        name === leaf(target) ? name : name + '  ·  ' + leaf(target),
       )
       close()
     } catch (e) {
@@ -708,12 +713,12 @@ export = plugin.defineWindow((ctx) => {
     void reloadCatalog()
     Dialog.Open(libraryID)
   }
-  function editProject(dir = '', g?: Group) {
+  function editProject(dir = '', g?: Group, suggestedName = '') {
     const fromList = Dialog.IsOpen(libraryID)
     if (fromList) {
       Dialog.Close()
-      task.defer(() => open(dir, g, true))
-    } else return open(dir, g)
+      task.defer(() => open(dir, g, true, suggestedName))
+    } else return open(dir, g, false, suggestedName)
   }
   async function more(g: Group, key: string) {
     const choice = await Menu.OpenAsync({
@@ -758,6 +763,121 @@ export = plugin.defineWindow((ctx) => {
     })
   const small = (text: string, props: UiTextProps = {}) =>
     ui.text(text, { size: 12, color: 'text-weak', ...props })
+  const primaryBadge = () =>
+    ui.row(
+      { h: 24, align: 'center', px: 9, radius: 8, border: 'border-base', borderWidth: 1, fill: 'surface-1' },
+      [small(t('主要', 'Primary'), { weight: 'medium', color: 'text-base' })],
+    )
+
+  // Home can have a different selection from the routed session or the last draft.
+  // Resolve it from the native slot alone. A preview has no ID and cannot write to storage.
+  function homeSelection(dir: string) {
+    const group = groupFor(dir)
+    const related = group ? [] : items.filter((g) => g.folders.slice(1).some((f) => equal(f.path, dir)))
+    const projects = !group && Server.Resource('/api/project', generation, false, { server: 'local' }).json
+    const native = Array.isArray(projects)
+      ? projects.find((p) => typeof p?.canonical === 'string' && equal(p.canonical, dir))
+      : undefined
+    const folderName = leaf(dir)
+    const name = group?.name || native?.name?.trim() || folderName
+    const edit = () => editProject(dir, group, name)
+    const key = 'ocf-home-more-' + (group?.id || 'current')
+    const refs = group?.folders.slice(1) || []
+    const addSource = related.length === 1 ? () => editProject(related[0].folders[0].path, related[0]) : edit
+    // A reference can be shared by several projects. Never let it silently
+    // become primary, or edit the first project that happens to refer to it.
+    return ui.col({ key: 'ocf-home-current', w: 'full', gap: 6 }, [
+      ui.row({ w: 'full', align: 'center', gap: 4 }, [
+        ui.text(heading(), { size: 14, weight: 'semibold', color: 'text-strong' }),
+        ui.spacer({ grow: 1 }),
+        button(t('全部本地项目', 'All local projects'), openLibrary, { variant: 'ghost-muted' }),
+        tool('refresh', t('刷新本地项目', 'Refresh local projects'), reloadCatalog),
+        tool('plus', t('添加源文件夹', 'Add source folders'), addSource, 'ocf-new-home'),
+      ]),
+      !!problem && small(problem, { wrap: true, maxLines: 2, color: 'status-danger-strong' }),
+      ui.row(
+        {
+          key: 'ocf-selected-folder',
+          w: 'full',
+          align: 'center',
+          gap: 8,
+          px: 10,
+          py: 8,
+          radius: 8,
+          fill: 'surface-1',
+          border: 'border-weak',
+          borderWidth: 1,
+        },
+        [
+          ui.row(
+            {
+              grow: 1,
+              minW: 0,
+              gap: 9,
+              align: 'center',
+              role: 'button',
+              label: name,
+              help: dir,
+              focusable: true,
+              cursor: 'pointer',
+              onPress: group ? () => start(group) : edit,
+            },
+            [
+              ui.icon('folder', { size: 16, color: 'icon-base' }),
+              ui.col({ grow: 1, minW: 0, gap: 3 }, [
+                ui.row({ w: 'full', align: 'center', gap: 7 }, [
+                  ui.text(name, {
+                    size: 14,
+                    weight: 'semibold',
+                    color: 'text-strong',
+                    shrink: true,
+                    truncate: true,
+                  }),
+                  name !== folderName && small(folderName, { shrink: true, truncate: true, help: dir }),
+                  related.length ? ui.badge({ text: t('引用', 'Reference') }) : primaryBadge(),
+                  !!refs.length &&
+                    small(
+                      t(
+                        refs.length + ' 个引用',
+                        refs.length === 1 ? '1 reference' : refs.length + ' references',
+                      ),
+                    ),
+                ]),
+                small(short(dir, 68), { truncate: true, dir: 'ltr', help: dir }),
+              ]),
+            ],
+          ),
+          button(related.length ? t('以此目录新建', 'Use as primary') : settings(), edit, {
+            variant: 'neutral',
+          }),
+          !!group &&
+            tool(
+              'outline-dots',
+              zh() ? name + ' 的更多操作' : 'More actions for ' + name,
+              () => more(group, key),
+              key,
+            ),
+        ],
+      ),
+      related.length > 0 &&
+        ui.col(
+          { w: 'full', maxH: 108, scrollY: true, gap: 3 },
+          related.map((g) =>
+            ui.row({ key: 'ocf-linked-' + g.id, w: 'full', align: 'center', gap: 8, px: 10, py: 3 }, [
+              ui.icon('link', { size: 14, color: 'icon-base' }),
+              ui.text(g.name, { size: 13, shrink: true, truncate: true, color: 'text-strong' }),
+              small(t('主要 · ', 'Primary · ') + leaf(g.folders[0].path), {
+                shrink: true,
+                truncate: true,
+                help: g.folders[0].path,
+              }),
+              ui.spacer({ grow: 1 }),
+              button(settings(), () => editProject(g.folders[0].path, g)),
+            ]),
+          ),
+        ),
+    ])
+  }
   function projectList(place: string, dir: string) {
     const sidebar = place === 'side'
     const hide = collapsed && sidebar
@@ -895,19 +1015,7 @@ export = plugin.defineWindow((ctx) => {
               !main && row.name !== leaf(row.path) && small('@' + row.name, { maxW: 125, truncate: true }),
             ],
           ),
-          main &&
-            ui.row(
-              {
-                h: 24,
-                align: 'center',
-                px: 9,
-                radius: 8,
-                border: 'border-base',
-                borderWidth: 1,
-                fill: 'surface-1',
-              },
-              [small(t('主要', 'Primary'), { weight: 'medium', color: 'text-base' })],
-            ),
+          main && primaryBadge(),
           !main &&
             scope === 'local' &&
             ui.row({ revealOnHover: !expanded }, [
@@ -986,7 +1094,9 @@ export = plugin.defineWindow((ctx) => {
       ? t('项目共享引用', 'Shared references')
       : selected
         ? t('编辑项目', 'Edit project')
-        : newTitle()
+        : directory
+          ? settings()
+          : newTitle()
     const importable = page?.project.entries.filter((r) => !current.some((x) => equal(x.path, r.path))) || []
     return ui.col({ w: 'full', h: 'full', pad: 18, gap: 12 }, [
       ui.row({ w: 'full', align: 'center', justify: 'between' }, [
@@ -1020,9 +1130,10 @@ export = plugin.defineWindow((ctx) => {
             if (!(await discard())) return
             const g = selected,
               d = directory
-            const back = returnToList
+            const back = returnToList,
+              suggestedName = nativeName
             close(false)
-            task.defer(() => open(d, g, back))
+            task.defer(() => open(d, g, back, suggestedName))
           }),
         button(
           t('粘贴路径', 'Paste paths'),
@@ -1247,7 +1358,8 @@ export = plugin.defineWindow((ctx) => {
   ctx.AddSlot({
     id: 'home-projects',
     at: 'home.main',
-    render: (_view, props) => (local() ? projectList('home', props.directory || '') : null),
+    render: (_view, props) =>
+      local() ? (props.directory ? homeSelection(props.directory) : projectList('home', '')) : null,
   })
   ctx.AddSlot({
     id: 'draft-projects',

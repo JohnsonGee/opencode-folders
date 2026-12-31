@@ -18,9 +18,15 @@ For example, a project called **Storefront** could contain three separate reposi
 
 The repositories keep their own files, Git history and branches. OpenCode continues to apply its [file access and editing permissions](https://opencode.ai/docs/references/#permissions).
 
+## Add folders to an existing OpenCode project
+
+Select a project in the left column on Home. Choose **Local project settings** or **+** in the Local projects section. The editor starts with the selected folder marked **Primary** and loads any saved sources. Add the other folders and save. Switching the selection alone never creates a project.
+
+If the selected folder is a reference, the associated projects appear below it with their actual primary folders. Open the matching project's settings to edit its sources. Use **All local projects** to browse the full list or create a separate project.
+
 ## Create a local project
 
-1. Choose **+** next to **Local projects** in the sidebar or on Home. If your layout hides the sidebar, choose **Local projects** below a new draft. To start from an existing folder, type `/folders` and select the command.
+1. Choose **+** in the sidebar's **Local projects** section or in **All local projects**. When the sidebar is hidden, choose **Local projects** below a new draft. You can also type `/folders` in a session to use its current folder.
 2. Enter a unique project name and add your source folders. Hold Ctrl to select several folders in one directory, or paste one absolute path per line.
 3. Choose the primary folder. Give each additional folder a short alias without the `@` prefix. A description tells the agent when that folder is relevant.
 4. Save, then click the project name to open a new draft in the primary folder. In the composer, type `@` and select the references you want.

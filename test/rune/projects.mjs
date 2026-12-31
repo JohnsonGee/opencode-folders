@@ -61,7 +61,11 @@ await run(
     const projectList = async () => {
       if (!vertical && has('--v26')) {
         if (!(await select(newProject))) await click(projectHeading)
-      } else if (!vertical) await goHome()
+      } else if (!vertical) {
+        await goHome()
+        const all = text(/^全部本地项目$/, /^All local projects$/)
+        if (!(await select(newProject)) && (await select(all))) await click(all)
+      }
       await nodeFor(projectHeading)
       await nodeFor(newProject)
     }

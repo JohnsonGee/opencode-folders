@@ -2,6 +2,13 @@
 
 This repository contains a Windows desktop plugin for OpenCode. Keep user projects, folders, prompts and credentials out of fixtures, documentation, screenshots and commits.
 
+## Delivery and releases
+
+- For completed work in the maintainer's checkout of `JohnsonGee/opencode-folders`, run the applicable checks, commit only the requested changes and automatically push the verified result to `origin/main`. For worktree tasks, commit locally, merge into local `main`, then run `git push origin main`. Verify the remote head and report the result. Respect any task-specific pause or change of target.
+- This standing authorization covers only `main`. Publishing a worktree or feature branch always requires separate explicit approval.
+- Keep the existing version for routine development, features, fixes, refactoring and documentation. Use the commit SHA to identify each change. A request to commit, merge or push does not authorize a release.
+- Only change the version after the maintainer explicitly confirms a release. Keep `package.json`, the lockfile, both READMEs and generated manifests in sync. Create tags, publish GitHub Releases or publish to npm only when the maintainer has authorized those actions.
+
 ## Architecture
 
 - `src/rune.ts` uses the public OpenCode GUI API. Keep changes compatible with both supported contracts and update English and Simplified Chinese together.
@@ -18,5 +25,6 @@ This repository contains a Windows desktop plugin for OpenCode. Keep user projec
 3. For GUI changes, use isolated Rune Drive fixtures. Inspect the actual light and dark layouts, create a project, swap the primary folder, open a draft, reopen the app and remove the project. Check both languages, long paths and the layout without a visible sidebar.
 4. Build the Windows distribution with `npm run package:windows`. Verify the checksums for both manifests and test installation in an isolated configuration directory.
 5. Confirm the tracked bundle matches the build. Keep installer output, local databases, machine-specific paths and temporary test profiles out of Git.
+6. Start visual acceptance from the affected OpenCode screen with realistic existing state. For Home, select two native projects before saving any plugin groups. Verify the visible primary folder, both entry points, cancel, unsaved drafts, saving, switching back, reopening and the old folder after a primary change. Run `npm run test:home` on 2.7 and inspect the final screenshots.
 
 Do not test against real sessions, change OpenCode permissions, publish packages or move user data as part of a routine test run. Use the original application's public plugin APIs and respect existing permission checks.

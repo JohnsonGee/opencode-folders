@@ -227,6 +227,11 @@ async function fixture({
   }
   const Server = {
     IsLocal: () => env.server === 'local' || env.server === 'http://127.0.0.1:8001',
+    Resource(path, _version, _items, opts) {
+      assert.equal(path, '/api/project')
+      assert.equal(opts.server, 'local')
+      return { json: env.nativeProjects ?? [] }
+    },
     Connected: signal(),
     async RpcAsync(id, method, input, options) {
       const call = structuredClone({ id, method, input, options })
@@ -456,6 +461,110 @@ for (const contract of ['1.21', '1.22']) {
     assert.equal(h.writes().length, 0)
   })
 }
+
+// The native Home selection is not necessarily the active composer or last session.
+function homeFor(h, dir) {
+  const controls = h.nodes('home', dir)
+  return {
+    text: controls
+      .flatMap((n) => [n.literal, n.props.text, n.props.label])
+      .filter(Boolean)
+      .join(' '),
+    async click(label, index = 0) {
+      const entry = controls.filter((n) => n.props.onPress && [n.props.text, n.props.label].includes(label))[
+        index
+      ]
+      assert.ok(entry, 'Missing Home action ' + label)
+      await h.invoke(entry.props.onPress)
+    },
+  }
+}
+test('首页在空清单时带出左侧项目，两个入口均预填同一路径，取消和重新选择不写入', async () => {
+  const h = await fixture({ projects: [], directory: other })
+  h.env.nativeProjects = [
+    { name: 'Portal', canonical: root },
+    { name: 'Tools', canonical: other },
+  ]
+  const a = homeFor(h, root)
+  assert.match(a.text, /Portal.*主要/)
+  assert.doesNotMatch(a.text, /添加本地项目|Tools/)
+  await a.click('本地项目设置')
+  assert.equal(h.field('project_name').Text(), 'Portal')
+  assert.match(h.labels(0), /主项目.*主要/)
+  assert.equal(h.calls.at(-1).options.directory, root)
+  await h.press('取消')
+  await homeFor(h, other).click('添加源文件夹')
+  assert.equal(h.field('project_name').Text(), 'Tools')
+  assert.equal(h.calls.at(-1).options.directory, other)
+  assert.equal(h.writes().length, 0)
+  assert.deepEqual(h.picks, [])
+  assert.equal(h.processes.length, 0)
+})
+test('Home settings preserve unsaved edits per full path, including same-name repositories', async () => {
+  const h = await fixture({ projects: [], locale: 'en-US', directory: other })
+  const a = 'C:\\checkout one\\app',
+    b = 'D:\\checkout two\\app'
+  await homeFor(h, a).click('Add source folders')
+  h.field('project_name').SetText('Checkout A')
+  h.env.paths = [frontend]
+  await h.press('Add folders')
+  h.dismiss()
+  await homeFor(h, b).click('Local project settings')
+  assert.equal(h.field('project_name').Text(), 'app')
+  assert.match(h.labels(), /Source folders\s+1/)
+  assert.doesNotMatch(h.labels(), /frontend/)
+  await h.press('Cancel')
+  await homeFor(h, a).click('Local project settings')
+  assert.equal(h.field('project_name').Text(), 'Checkout A')
+  await h.press('Save')
+  assert.equal(h.writes().length, 1)
+  assert.deepEqual(
+    h.writes()[0].input.folders.map((r) => r.path),
+    [a, frontend],
+  )
+  assert.match(homeFor(h, a).text, /Checkout A.*Primary.*1 reference/)
+  assert.doesNotMatch(homeFor(h, b).text, /Checkout A/)
+  await homeFor(h, a).click('Add source folders')
+  assert.equal(h.field('project_name').Text(), 'Checkout A')
+  assert.match(h.labels(), /Source folders\s+2/)
+})
+test('首页未选项目时保留原空白新建，不使用上次会话目录', async () => {
+  const h = await fixture({ projects: [], directory: root })
+  const home = homeFor(h, '')
+  assert.match(home.text, /添加本地项目/)
+  await home.click('新建本地项目')
+  assert.equal(h.field('project_name').Text(), '')
+  assert.match(h.labels(), /源文件夹\s+0/)
+  assert.deepEqual(
+    h.calls.map((c) => c.method),
+    ['catalog'],
+  )
+})
+test('原生选择只看完整目录，匹配已有项目排除无关项目，仍可打开全量列表', async () => {
+  const h = await fixture({ projects: [sample(), second()] })
+  const home = homeFor(h, root.replaceAll('\\', '/').toUpperCase() + '/')
+  assert.match(home.text, /Store.*主要.*2 个引用/)
+  assert.doesNotMatch(home.text, /Tools/)
+  await home.click('全部本地项目')
+  assert.match(h.labels(), /Store.*Tools/)
+  assert.doesNotMatch(homeFor(h, root + '-copy').text, /Store|Tools/)
+})
+test('一个目录被多组引用时，按用户选择的组打开真实主目录，原有主项目优先', async () => {
+  const tools = second()
+  tools.folders.push(web)
+  const h = await fixture({ projects: [sample(), tools] })
+  const ref = homeFor(h, frontend)
+  assert.match(ref.text, /引用.*Store.*Tools/)
+  await ref.click('本地项目设置', 1)
+  assert.equal(h.field('project_name').Text(), 'Tools')
+  assert.equal(h.calls.at(-1).options.directory, other)
+  await h.press('取消')
+  await ref.click('以此目录新建')
+  assert.equal(h.field('project_name').Text(), 'frontend')
+  await h.press('保存')
+  assert.doesNotMatch(homeFor(h, frontend).text, /Store|Tools/)
+  assert.equal(h.writes().length, 1)
+})
 
 test('English follows the host locale in menus, editors and server errors', async () => {
   const h = await fixture({ locale: 'en-US' })

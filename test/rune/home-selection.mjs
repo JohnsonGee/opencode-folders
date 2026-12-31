@@ -1,0 +1,260 @@
+// OpenCode 2.7.0 Home regression. Run with --trust and optionally --english, --dark or --fast.
+// Select real project rows on Home. No catalog seeding or model calls.
+import { run } from './host.mjs'
+import assert from 'node:assert/strict'
+import path from 'node:path'
+import { existsSync } from 'node:fs'
+import { setTimeout as delay } from 'node:timers/promises'
+
+const has = (option) => process.argv.includes(option)
+const t = (zh, en) => (has('--english') ? en : zh)
+assert(
+  has('--trust') && !has('--host') && !has('--v26'),
+  'Use node test/rune/home-selection.mjs --trust with OpenCode 2.7.0',
+)
+
+await run(
+  async ({ project, folders, api, rpc, shot, waitFor, restart }) => {
+    const [a, b, extra] = [project, ...folders]
+    const tree = async () => (await rpc('ui.snapshot')).nodes
+    const wait = async (check, description, timeout = 5000) => {
+      try {
+        return await waitFor(tree, check, timeout)
+      } catch {
+        throw new Error('Missing ' + description)
+      }
+    }
+    const click = async (match, description) => {
+      const nodes = await wait((ns) => ns.some(match), description)
+      const n = nodes.find(match)
+      await rpc('ui.focus', { target: n.element })
+      await delay(240)
+    }
+    const button = (label) => (n) => n.role === 'button' && n.label === label
+    const approve = async () => {
+      const nodes = await tree()
+      if (!nodes.some((n) => n.id === 'plugin-trust-card')) return
+      assert(nodes.some((n) => n.label?.includes('opencode-folders')))
+      await click(
+        (n) => n.role === 'button' && /^(启用|Enable( plugin)?)$/.test(n.label),
+        'enable fixture plugin',
+      )
+      await delay(440)
+    }
+    const home = async () => {
+      if (!(await tree()).some((n) => n.id === 'home-page')) await click((n) => n.id === 'home', 'Home')
+      await wait((ns) => ns.some((n) => n.id === 'home-projects-list'), 'built-in project list')
+    }
+    const nativeRow = (dir) => (n) =>
+      n.role === 'button' && n.parent?.startsWith('hp-') && n.parent.endsWith('-' + dir)
+    const selected = (nodes, dir) =>
+      nodes.some((n) => n.id === 'search-input' && n.label?.includes(path.basename(dir)))
+    const selectProject = async (dir) => {
+      if (!selected(await tree(), dir)) await click(nativeRow(dir), 'built-in row ' + path.basename(dir))
+      await wait((nodes) => selected(nodes, dir), 'active project ' + path.basename(dir))
+    }
+    const panel = (nodes) => {
+      // Only match the plugin's own surface. The same directory name also occurs in the
+      // native project list, session rows, search placeholder and recent toasts.
+      const ids = new Set(['plugin-home-main'])
+      return nodes.filter((n) => {
+        if (!ids.has(n.parent)) return false
+        ids.add(n.id)
+        return true
+      })
+    }
+    const settings = button(t('本地项目设置', 'Local project settings'))
+    const addSource = button(t('添加源文件夹', 'Add source folders'))
+    const primary = t('主要', 'Primary')
+    const homeCard = async (dir, primaryDir = dir) => {
+      const nodes = await wait(
+        (ns) => {
+          const card = panel(ns)
+          const leaf = path.basename(dir)
+          return (
+            selected(ns, dir) &&
+            card.some(settings) &&
+            card.some(addSource) &&
+            card.some((n) => n.parent === 'ocf-selected-folder' && button(leaf)(n)) &&
+            card.some((n) => n.label?.endsWith('\\' + leaf)) &&
+            (primaryDir === dir
+              ? card.some((n) => n.label === primary)
+              : card.some((n) => n.label === primary + ' · ' + path.basename(primaryDir)))
+          )
+        },
+        'selected project card for ' + path.basename(dir),
+      )
+      return panel(nodes)
+    }
+    const row = (i, dir) => (n) => n.parent === 'ocf-ref-' + i && button(path.basename(dir))(n)
+    const openSettings = async (dir, paths, shotName, via = settings) => {
+      const card = await homeCard(dir, paths[0])
+      await rpc('ui.focus', { target: card.find(via).element })
+      await wait(
+        (nodes) => nodes.some((n) => n.id === 'project_name') && nodes.some(row(0, paths[0])),
+        'prefilled project',
+      )
+      await delay(450)
+      const nodes = await shot(shotName)
+      assert(nodes.some((n) => n.parent === 'ocf-ref-0' && n.label === primary))
+      assert.equal(nodes.filter((n) => /^ocf-ref-\d+$/.test(n.id)).length, paths.length)
+      paths.forEach((entry, i) => assert(nodes.some(row(i, entry)), path.basename(entry)))
+    }
+    const esc = async () => {
+      await rpc('ui.press', { key: 'Escape' })
+      await wait(
+        (nodes) => nodes.some((n) => n.id === 'home-page') && !nodes.some((n) => n.id === 'project_name'),
+        'return to Home',
+      )
+    }
+    const save = async () => {
+      await click(button(t('保存', 'Save')), 'Save')
+      await wait(
+        (nodes) => nodes.some((n) => n.id === 'home-page') && !nodes.some((n) => n.id === 'project_name'),
+        'saved editor to close',
+      )
+    }
+    const append = async (dir) => {
+      await click(button(t('粘贴路径', 'Paste paths')), 'Paste paths')
+      await waitFor(
+        () => rpc('ui.state'),
+        (s) => s.focused.editor,
+      )
+      await rpc('ui.type', { text: dir })
+      await click(button(t('加入列表', 'Add to list')), 'Add to list')
+      await wait((ns) => ns.some(row(1, dir)), 'additional folder')
+    }
+    const refs = async (dir, expected) => {
+      await waitFor(
+        async () => (await api('reference', undefined, dir)).data.map((r) => r.path),
+        (paths) => paths.length === expected.length && expected.every((path, i) => path === paths[i]),
+      )
+    }
+    const catalog = async () => {
+      const { output } = await api('rpc/opencode-folders/catalog', { input: {} })
+      assert(output.ok, output.error)
+      return output.projects
+    }
+    try {
+      await approve()
+      const sessions = []
+      for (const directory of [a, b]) {
+        const title = 'Home ' + path.basename(directory)
+        const { data } = await api('session', { title, location: { directory } }, directory)
+        assert.equal(data.location.directory, directory)
+        sessions.push(data)
+      }
+      assert.notEqual(sessions[0].projectID, sessions[1].projectID)
+      await restart()
+      await approve()
+      await home()
+      if (!(await tree()).some(nativeRow(b))) {
+        if (selected(await tree(), a)) await click(nativeRow(a), 'clear native project selection')
+        await shot('all-sessions')
+        await click((n) => n.label === sessions[1].title, 'session B')
+        await delay(400)
+        await home()
+      }
+      await wait(
+        (ns) => ns.some(nativeRow(a)) && ns.some(nativeRow(b)),
+        'two independent native project rows',
+      )
+      await shot('native-list')
+      await selectProject(b)
+      await shot('selected-b')
+      await openSettings(b, [b], 'prefilled-b-plus', addSource)
+      await append(extra)
+      await click(button(t('取消', 'Cancel')), 'cancel changes')
+      await click(button(t('放弃修改', 'Discard')), 'discard changes')
+      await homeCard(b)
+      assert.deepEqual(await catalog(), [])
+      await openSettings(b, [b], 'discarded-b')
+      await esc()
+      await selectProject(a)
+      await shot('selected-a')
+      assert.deepEqual(await catalog(), [])
+      await openSettings(a, [a], 'prefilled-a')
+      await append(extra)
+      await esc()
+      await selectProject(b)
+      await openSettings(b, [b], 'isolated-b')
+      await esc()
+      assert.deepEqual(await catalog(), [])
+      await refs(a, [])
+      await refs(b, [])
+      console.log('PASS switching native projects and dismissing the editor writes nothing')
+      await selectProject(a)
+      await openSettings(a, [a, extra], 'restored-draft-a')
+      await save()
+      const [saved] = await catalog()
+      assert.equal(saved.name, path.basename(a))
+      assert.deepEqual(
+        saved.folders.map((r) => r.path),
+        [a, extra],
+      )
+      await refs(a, [extra])
+      await refs(b, [])
+      await shot('saved-a')
+      await selectProject(b)
+      await openSettings(b, [b], 'after-save-b')
+      await esc()
+      await selectProject(a)
+      await openSettings(a, [a, extra], 'after-save-a', addSource)
+      await esc()
+      assert.deepEqual(await catalog(), [saved])
+      await click((n) => n.id === 'r-' + sessions[0].id, 'open the original session on A')
+      await click((n) => n.id === 'prompt', 'session prompt')
+      const [ref] = (await api('reference', undefined, a)).data
+      await rpc('ui.type', { text: '@' + ref.name })
+      const mention = (n) =>
+        n.id === 'mention-reference:' + extra && n.role === 'option' && n.label === '@' + ref.name
+      await wait((ns) => ns.some(mention), 'live reference suggestion in session A')
+      await shot('mentions-a')
+      await click(mention, 'select reference')
+      await wait((ns) => !ns.some((n) => n.id === 'mentions'), 'closed mention picker')
+      console.log('PASS Home prefilled the directory and default name, saved references are scoped to A')
+      await restart()
+      await approve()
+      await home()
+      await selectProject(a)
+      await homeCard(a)
+      await shot('reopened-a')
+      await openSettings(a, [a, extra], 'reopened-editor-a')
+      await click(row(1, extra), 'expand second folder')
+      await click(button(t('设为主要', 'Set as primary')), 'Set as primary')
+      await wait((ns) => ns.some(row(0, extra)), 'new primary folder')
+      await save()
+      await refs(a, [])
+      await refs(extra, [a])
+      await refs(b, [])
+      const [updated] = await catalog()
+      assert.equal(updated.id, saved.id)
+      assert.deepEqual(
+        updated.folders.map((r) => r.path),
+        [extra, a],
+      )
+      await selectProject(b)
+      await homeCard(b)
+      await selectProject(a)
+      await homeCard(a, extra)
+      await shot('linked-a')
+      await openSettings(a, [extra, a], 'linked-editor-a')
+      await esc()
+      await openSettings(a, [extra, a], 'linked-plus-a', addSource)
+      await esc()
+      for (const s of sessions) {
+        const { data } = await api('session/' + s.id)
+        assert.equal(data.location.directory, s.location.directory)
+      }
+      for (const dir of [a, b, extra])
+        for (const config of ['opencode.jsonc', 'opencode.json']) assert(!existsSync(path.join(dir, config)))
+      console.log(
+        'PASS native project A still resolves the same local project after restart and a primary-folder change',
+      )
+    } catch (error) {
+      await shot('failure').catch(() => {})
+      throw error
+    }
+  },
+  { repositories: true, clean: true },
+)

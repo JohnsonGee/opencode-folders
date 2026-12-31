@@ -29,6 +29,7 @@
     "test": "npm run bundle && node --test test/*.test.mjs",
     "test:host": "npm run bundle && node test/integration.mjs && node test/projects.integration.mjs",
     "test:desktop": "node test/rune/projects.mjs --trust",
+    "test:home": "node test/rune/home-selection.mjs --trust",
     "package:windows": "npm run bundle && node scripts/package-windows.mjs",
     "check:types": "node scripts/check-types.mjs"
   },
